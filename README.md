@@ -1,94 +1,77 @@
 # Rundown
 
-Turns a pull request into one HTML page that explains it: a before/after diagram, a request you can step through, and the code behind each part. The page is a single file that loads nothing from the network.
+Understand a pull request before you read its diff.
 
-An agent writes a short `rundown.md`. The build reads the code from Git at the PR's commit, so nobody copies code by hand and uncommitted edits never show up.
+A diff lists what changed file by file, in alphabetical order. It won't tell you what the change is for, or which file to open first. Rundown turns a pull request into one web page that does. You start with what changed and why, then read the code in an order that makes sense.
 
-## Run it
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img alt="The top of a rundown: a title, a short summary, and a diagram with the old path in red and the new one in green" src="docs/images/overview-light.png">
+</picture>
 
-Needs Node 22.18 or newer, and Git.
+## What reviewers get
+
+**The whole change on one screen.** A short summary and a diagram come first, with the old behaviour in red and the new in green. Click an underlined box to jump to the code behind it.
+
+**The explanation beside the code.** Each chapter covers one part of the change, with its code next to it. Changed files that no chapter mentions are at the end, so you can see what the author left out.
+
+**A walk through what happens.** Step through a request and watch what each service does and what it stores. The matching code opens as you go.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/steps-dark.png">
+  <img alt="Stepping through a request, with the matching code open beside it" src="docs/images/steps-light.png">
+</picture>
+
+**Comments you can hand to an agent.** Drag over some lines and write what should change. When you're done, one button copies every comment, with its file, line numbers and code, ready to paste into your coding agent.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/comments-dark.png">
+  <img alt="Writing a comment on four lines of a side-by-side diff" src="docs/images/comments-light.png">
+</picture>
+
+You can tick off code as you review it, switch to a side-by-side view, and read it in light or dark mode or on your phone.
+
+## How it works
+
+1. You or your coding agent write a short Markdown file that explains the pull request. It points to code by name, such as `src/login.ts#login`.
+2. Rundown takes the real code from Git and builds the page. If the file points to code that doesn't exist, the build stops and tells you which line to fix.
+3. You share the page. It's a single HTML file that works offline, so you can send it to someone or put it on any web host.
+
+The page is built on your own computer, and Rundown doesn't upload your code. Comments stay in the browser of the person who wrote them.
+
+## Try it
+
+You need [Node](https://nodejs.org) 22.18 or newer, and Git.
 
 ```sh
+git clone https://github.com/Jawkx/rundown.git
+cd rundown
 npm install
+```
+
+Check out your pull request's branch in your own project. Then write a `rundown.md` in the `rundown` folder with help from [the writing guide](docs/writing.md), or give the guide to your agent. Build the page with:
+
+```sh
 node src/cli.ts preview rundown.md --repo ../my-app
 ```
 
-`check` finds every broken block and code link without writing a page. Run the CLI with `--help` for the other options.
+The page opens in your browser. The [example](examples/share-refusals.md) shows the file behind the screenshots above.
 
-## Write one
+## What's next
 
-Start with a `#` title that says what the PR changes. Everything before the first `##` is the overview: what changes and why, usually with one diagram. It shows no code. The page adds a list of the chapters under it, and links in the overview jump down to the code.
+Rundown is early. It builds pages today, but you still write the file and share the page yourself. These are next:
 
-Each `##` heading then starts a chapter: its text goes on the left, and the code it links to goes beside it. So link the code that matters to a point in that point's own chapter. Changed files that no link reaches still show up at the end of the page, and `check` names them.
+- Start from a pull request link, and have your agent write the first draft
+- Publish the page and add its link to the pull request
+- Update the page when the pull request changes, and warn when it's out of date
+- Share comments with other reviewers
 
-The rest is Markdown, plus the following.
+To help build it, start with [the development notes](docs/development.md).
 
-**Code links.** They work in text, in diagrams and in steps.
+## Credits
 
-| Write | To show |
-|---|---|
-| `[[src/a.ts#login]]` | A function, type or table by name. Use `Store.save` for a method |
-| `[[src/a.ts#L10-L20]]` | Those lines. Prefer names, because line numbers move |
-| `[[src/a.ts]]` | What the PR changed in a file |
-| `[[before:src/a.ts#login]]` | The code as it was before the PR |
+[Productdoc](https://productdoc.dev) by Tanishq Kancharla gave me the idea. Rundown's code is written from scratch. The example and screenshots explain [a real change to Productdoc](https://github.com/tanishqkancharla/productdoc/commit/edd5fb2), and the code they show is Productdoc's, under its [MIT license](https://github.com/tanishqkancharla/productdoc/blob/main/LICENSE).
 
-**Before and after.** Start each line with `-` for before, `+` for after, or a space for both. Flowcharts only. `flowchart TD` reads best past four boxes in a row.
+## License
 
-````md
-```mermaid diff
- flowchart TD
-   Client --> API
--  API --> Cache
-+  API --> Postgres
-   click Postgres [[src/sessions.ts#create]]
-```
-````
-
-`click Postgres [[…]]` makes a box open its code, and `click API --> Postgres [[…]]` does the same for an arrow. `check` warns when a changed box or arrow leads to no code, or to code the PR didn't change. When a box gets a new name, put its `-` line above its `+` line.
-
-Plain `mermaid` works too, for a diagram that isn't a comparison.
-
-**Step by step.** Declare the services and the state each one holds, then what happens.
-
-````md
-```services
-start "Alice logs in"
-service API "HTTP server" [[src/api.ts]]
-service Postgres
-  > A line starting with > explains the service or step above it.
-  state sessions = 0 rows
-
-step "The API saves the session"
-  API -> Postgres: INSERT session [[src/sessions.ts#create]]
-  Postgres.sessions = 1 row
-```
-````
-
-See [examples/share-refusals.md](examples/share-refusals.md) for a full one.
-
-## Comment on one
-
-In the page, click or drag over line numbers to comment on those lines, or select some code and press Comment. The speech bubble on a card comments on all of it. **Comments** in the top bar lists them, and "Copy for an agent" copies all of them as one message, with the file, the line numbers and the code.
-
-Comments stay in the reader's own browser. When the page is rebuilt at the same address, they stay on their lines. If those lines changed, the comment moves to the list with a note.
-
-## Work on it
-
-`npm run check` runs the type checker and the tests. The tests in `viewer.test.ts` use Chrome and are skipped without it.
-
-```text
-src/parse.ts      rundown.md → blocks, reporting every problem with its line
-src/services.ts   the services block
-src/repo.ts       the only file that runs git
-src/excerpt.ts    a code link → a card with that code
-src/diff.ts       lines up one file before and after, and draws parts of it with @pierre/diffs
-src/find-symbol.ts  finds a declaration by name, going by keywords and indentation
-src/diagram.ts    Mermaid → SVG with Pele, and before/after
-src/stage.ts      lays out the step-through diagram
-src/page.ts       puts it all in one HTML file
-viewer/           the script and styles inside that file: steps, code cards, reviewed marks, comments
-```
-
-`@pierre/diffs` runs while the page is built, never in the page. The page holds each diff twice, stacked and side by side. Its version is pinned because `src/diff.ts` uses its renderer directly and `viewer/diff.ts` knows its markup. Pele is pinned because `src/diagram.ts` edits the SVG it draws.
-
-Not built yet: finding or creating the PR with `gh`, uploading to Cloudflare, `rundown update`, the out-of-date warning, the agent skill, comments shared between people, and images.
+[MIT](LICENSE)
