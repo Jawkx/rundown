@@ -1,0 +1,35 @@
+{
+  "name": "rundown",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Turns a pull request into one interactive HTML page",
+  "type": "module",
+  "bin": {
+    "rundown": "src/cli.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "rundown": "node src/cli.ts",
+    "test": "node --test 'test/*.test.ts'",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p viewer",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^6.0.0",
+    "@fontsource-variable/geist-mono": "^6.0.0",
+    "@pierre/diffs": "1.7.3",
+    "elkjs": "^0.12.2",
+    "esbuild": "^0.28.2",
+    "markdown-it": "^15.2.1",
+    "pele": "1.13.0",
+    "shiki": "^4.8.2"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^26.6.12",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
+  }
+}
