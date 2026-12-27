@@ -1,5 +1,5 @@
 import type { Line } from "./diff.ts";
-import { keep, kept } from "./memory.ts";
+import { keep, kept, lasts } from "./memory.ts";
 
 /** A reader's comment. It keeps the lines it's about, so it still makes sense after they change. */
 export type Comment = {
@@ -36,6 +36,11 @@ export class Comments {
     } catch {
       return [];
     }
+  }
+
+  /** Whether they'll still be here after the page closes. */
+  get last(): boolean {
+    return lasts(this.#key);
   }
 
   /** Adds a comment, or replaces the one with its id. */

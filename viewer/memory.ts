@@ -20,7 +20,12 @@ export function kept(key: string): string | undefined {
   }
 }
 
-/** The same, for yes-or-no choices. */
+/** Whether text given to `keep` will still be there on the next visit. */
+export function lasts(key: string): boolean {
+  return !held.has(key);
+}
+
+/** `keep`, for yes-or-no choices. */
 export function remember(key: string, on: boolean) {
   keep(key, on ? "1" : undefined);
 }

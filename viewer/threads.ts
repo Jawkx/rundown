@@ -50,16 +50,18 @@ export function startComments(cards: Cards) {
     if (draft === undefined || field.value.trim() === "") return field.focus();
     const { card, lines, editing } = draft;
     const { path, card: ref, side } = card.dataset;
-    close();
-    comments.save({
-      id: editing?.id ?? crypto.randomUUID(),
+    const comment: Comment = {
+      // Not randomUUID(), which browsers leave out of pages on plain http.
+      id: editing?.id ?? crypto.getRandomValues(new Uint32Array(3)).join("-"),
       path: path!,
       card: ref!,
       before: side === "before",
       lines,
       text: field.value.trim(),
       commit,
-    });
+    };
+    close();
+    comments.save(comment);
     field.value = "";
   }
 

@@ -226,6 +226,7 @@ test("comments on several lines, and copies every comment as one message", async
   await page.reload();
   assert.equal(await page.locator(".bar .comments").innerText(), "Comments 3");
   await page.click(".bar .comments");
+  assert.match(await page.locator("#comments .local").innerText(), /saved in this browser/);
   await page.getByRole("button", { name: "Copy for an agent" }).click();
   const commit = pr.git("rev-parse", "HEAD").toString().slice(0, 7);
   const repo = pr.dir.split("/").at(-1);
@@ -306,6 +307,47 @@ test("comments and deletes them all inside a frame that blocks forms and dialogs
   assert.equal(await frame.locator("#comments li, .thread").count(), 0);
   assert.equal(await frame.locator(".bar .comments").innerText(), "Comments");
   assert.equal(await frame.locator("#comments .actions:visible").count(), 0);
+});
+
+// T3 Code serves linked pages like this, and its address is often plain http on the local network.
+test("comments on an insecure page that can't store anything, and says they won't last", async (t) => {
+  const view = await open(t, 1400, ONE, OLD, NEW);
+  if (view === undefined) return;
+  // A page of its own, because open() stands in for the clipboard this one doesn't have.
+  const page = await browser!.newPage({ viewport: { width: 1400, height: 900 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    // Records what would be copied, and leaves the real clipboard alone.
+    document.execCommand = (command) => {
+      document.documentElement.setAttribute("data-copied", `${command}: ${getSelection()}`);
+      return true;
+    };
+  });
+  await page.route("http://rundown.test/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      headers: { "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads" },
+      body: readFileSync(view.file, "utf8"),
+    }),
+  );
+  await page.goto("http://rundown.test/");
+  assert.equal(await page.evaluate(() => isSecureContext), false);
+
+  for (const row of [0, 1]) {
+    await page.locator("[data-column-number]").nth(row).click();
+    await page.keyboard.type(`On row ${row}`);
+    await page.click(".composer .main");
+  }
+  assert.deepEqual(await page.locator(".comment .text").allInnerTexts(), ["On row 0", "On row 1"]);
+  await page.click(".bar .comments");
+  assert.match(await page.locator("#comments .local").innerText(), /can't save them/);
+  await page.getByRole("button", { name: "Copy for an agent" }).click();
+  await page.getByRole("button", { name: "Copied" }).waitFor();
+  assert.match((await page.locator("html").getAttribute("data-copied"))!, /^copy: Address these[^]*On row 0[^]*On row 1/);
+  assert.deepEqual(errors, []);
 });
 
 test("selecting code offers to comment on those lines", async (t) => {

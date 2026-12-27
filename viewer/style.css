@@ -234,6 +234,7 @@ button.message:hover { border-color: var(--blue); }
 #comments .open .text { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 #comments .stale { font-size: 13px; color: var(--changed); }
 #comments .local { margin: 12px 2px; font-size: 13px; color: var(--soft); }
+#comments .local.lost { color: var(--changed); }
 
 @media (min-width: 1080px) {
   .chapter:not(.alone) { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 44px; }

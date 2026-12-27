@@ -42,7 +42,7 @@ export function showPanel(comments: Comments, places: Places): { render(): void 
     if (on) no.focus();
   };
   panel.addEventListener("toggle", () => ask(false));
-  const local = element("p", "local", "Only you can see these. They're saved in this browser.");
+  const local = element("p", "local");
   panel.append(empty, list, local, actions, sure);
 
   return {
@@ -51,6 +51,10 @@ export function showPanel(comments: Comments, places: Places): { render(): void 
       count.textContent = all.length === 0 ? "" : String(all.length);
       empty.hidden = all.length > 0;
       list.hidden = local.hidden = all.length === 0;
+      local.classList.toggle("lost", !comments.last);
+      local.textContent = comments.last
+        ? "Only you can see these. They're saved in this browser."
+        : "Only you can see these. The browser can't save them here, so copy them before you reload or close the page.";
       question.textContent = all.length === 1 ? "Delete your comment?" : `Delete all ${all.length} comments?`;
       ask(false);
       list.replaceChildren(
