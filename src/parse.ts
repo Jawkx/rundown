@@ -13,6 +13,7 @@ export type Diagram = {
 };
 export type Block =
   | { kind: "prose"; html: string }
+  | { kind: "images"; shots: { image: number; alt: string; sign: "-" | "+" | "" }[] }
   | { kind: "code"; lang: string; source: string }
   | { kind: "diagram"; diagram: Diagram }
   | { kind: "services"; services: ServiceDiagram };
@@ -30,6 +31,8 @@ export type Rundown = {
   title: string;
   chapters: Chapter[];
   refs: ReadonlyMap<string, Ref>;
+  /** The image files it shows. Their address in the HTML is `image:` and their place in this list. */
+  images: { path: string; line: number }[];
 };
 
 type Env = { refs: Refs; line: number };
@@ -57,7 +60,14 @@ markdown.core.ruler.at("inline", (state) => {
   }
 });
 
+markdown.renderer.rules.image = (tokens, index) => shotButton(`image:${(tokens[index]!.meta as { image: number } | null)?.image}`, tokens[index]!.content);
+
 export const escapeHtml = markdown.utils.escapeHtml;
+
+/** An image that opens at full size when clicked. */
+export function shotButton(src: string, alt: string): string {
+  return `<button type="button" class="shot" title="See it at full size"><img src="${src}" alt="${escapeHtml(alt)}"></button>`;
+}
 
 export function refButton(ref: Ref): string {
   return `<button type="button" class="ref" data-ref="${escapeHtml(ref.id)}">${escapeHtml(refLabel(ref))}</button>`;
@@ -68,6 +78,14 @@ export function parseRundown(source: string): Rundown {
   const problems: Problem[] = [];
   const refs = new Refs(problems);
   const env: Env = { refs, line: 1 };
+  const images: Rundown["images"] = [];
+  /** Takes note of an image and returns its number. */
+  const image = (path: string, alt: string, line: number) => {
+    if (/^(?:[a-z][\w+.-]+:|\/\/)/i.test(path))
+      problems.push({ line, message: `the page can't load images from the web. Save ${path} next to the rundown and link the file` });
+    if (alt.trim() === "") problems.push({ line, message: `say what ${path} shows: ![A description](${path})` });
+    return images.push({ path, line }) - 1;
+  };
   const tokens = markdown.parse(source.replaceAll("\r\n", "\n"), env);
 
   let title = "";
@@ -90,6 +108,8 @@ export function parseRundown(source: string): Rundown {
     const token = tokens[index]!;
     if (token.type === "heading_open" && token.tag === "h2" && token.level === 0) {
       flush();
+      if (tokens[index + 1]!.children?.some((child) => child.type === "image"))
+        problems.push({ line: (token.map?.[0] ?? 0) + 1, message: "put the image below the heading, not in it" });
       const title = markdown.renderer.renderInline(tokens[index + 1]!.children ?? [], markdown.options, env);
       chapters.push({ title, blocks: [], refs: [], line: (token.map?.[0] ?? 0) + 1 });
       blocks = chapters.at(-1)!.blocks;
@@ -98,7 +118,7 @@ export function parseRundown(source: string): Rundown {
     }
     for (const child of token.children ?? [])
       if (child.type === "image")
-        problems.push({ line: (token.map?.[0] ?? 0) + 1, message: "images aren't supported yet" });
+        child.meta = { image: image(decodeURI(String(child.attrGet("src"))), child.content, (token.map?.[0] ?? 0) + 1) };
     if (token.type !== "fence" || token.level > 0) {
       prose.push(token);
       continue;
@@ -117,10 +137,20 @@ export function parseRundown(source: string): Rundown {
         kind: "services",
         services: parseServices(body, line + 1, refs, problems),
       });
-    } else if (/^(mermaid|services)\b/.test(info)) {
+    } else if (info === "images") {
+      const shots = body.split("\n").flatMap((text, index) => {
+        if (text.trim() === "") return [];
+        const match = /^([+-]?)\s*!\[([^\]]*)\]\(\s*<?([^<>]+?)>?\s*\)\s*$/.exec(text.trimStart());
+        const at = line + 1 + index;
+        if (match !== null) return [{ image: image(match[3]!, match[2]!, at), alt: match[2]!, sign: match[1] as "-" | "+" | "" }];
+        problems.push({ line: at, message: "write one image per line: ![A description](file.png), with - in front for before or + for after" });
+        return [];
+      });
+      blocks.push({ kind: "images", shots });
+    } else if (/^(mermaid|services|images)\b/.test(info)) {
       problems.push({
         line,
-        message: `\`\`\`${info} isn't a block. Use mermaid, mermaid diff or services`,
+        message: `\`\`\`${info} isn't a block. Use mermaid, mermaid diff, services or images`,
       });
     } else {
       blocks.push({ kind: "code", lang: info.split(/\s/)[0] ?? "", source: body });
@@ -139,6 +169,7 @@ export function parseRundown(source: string): Rundown {
       .filter((c) => c.title !== "" || c.blocks.length > 0)
       .map(({ line: _, ...chapter }) => chapter),
     refs: refs.byId,
+    images,
   };
 }
 

@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { drawDiagram } from "./diagram.ts";
 import { diffCss } from "./diff.ts";
-import { excerpt, type Excerpt } from "./excerpt.ts";
+import { excerpt, leftovers, shotsHtml, type Excerpt } from "./excerpt.ts";
 import { Highlighter } from "./highlight.ts";
+import { Images, isImage } from "./images.ts";
 import { escapeHtml, parseRundown, refButton, type Block, type Chapter, type Rundown } from "./parse.ts";
 import { RundownError, type Problem } from "./problems.ts";
 import type { ChangedFile, Repo } from "./repo.ts";
@@ -18,21 +20,30 @@ const LARGE = 800;
 
 /**
  * Turns a rundown and the PR it describes into one HTML file that needs nothing else.
- * Throws a RundownError listing every broken block and code link. `warn` hears about parts that
- * work but would leave a reviewer with a gap.
+ * Throws a RundownError listing every broken block, code link and image. `dir` is the folder that
+ * image files are looked up from. `warn` hears about parts that work but would leave a reviewer
+ * with a gap or a slow page.
  */
 export async function buildPage(
   source: string,
   repo: Repo,
-  warn: (problem: Problem) => void = () => {},
+  { dir = ".", warn = () => {} }: { dir?: string; warn?: (problem: Problem) => void } = {},
 ): Promise<string> {
   const rundown = parseRundown(source);
   const problems: Problem[] = [];
   const highlighter = new Highlighter();
+  const images = new Images(warn);
+  const files = rundown.images.map(({ path: name, line }) => {
+    const bytes = readFile(path.resolve(dir, name));
+    const src = bytes && images.embed(bytes, name, line);
+    if (bytes === undefined) problems.push({ line, message: `there is no file ${name} next to the rundown` });
+    else if (src === undefined) problems.push({ line, message: `${name} isn't an image a browser can show. Use PNG, JPEG, GIF, WebP, AVIF or SVG` });
+    return src ?? "";
+  });
 
   const cards = new Map<string, Excerpt>();
   for (const ref of rundown.refs.values()) {
-    const result = await excerpt(ref, repo);
+    const result = await excerpt(ref, repo, images);
     if (typeof result === "string") problems.push({ line: ref.line, message: result });
     else cards.set(ref.id, result);
   }
@@ -49,7 +60,7 @@ export async function buildPage(
     const blocks: string[] = [];
     let widest = 0;
     for (const block of chapter.blocks) {
-      const { html, width } = await blockHtml(block, rundown, highlighter, report);
+      const { html, width } = await blockHtml(block, rundown, files, highlighter, report);
       blocks.push(html);
       widest = Math.max(widest, width);
     }
@@ -64,9 +75,11 @@ export async function buildPage(
       `<section class="chapter${shape}" style="--diagram:${widest === 0 ? 0 : widest + 34}px" id="chapter-${number}"><div class="story"><p class="place">${number} of ${numbered.length}</p><h2>${chapter.title}</h2>${blocks.join("\n")}</div>${code === "" ? "" : `<div class="code">${code}</div>`}</section>`,
     );
   }
+  const heavy = images.check();
+  if (heavy !== undefined) problems.push(heavy);
   if (problems.length > 0) throw new RundownError(problems);
 
-  const rest = await restOfCode(rundown, cards, repo);
+  const rest = await restOfCode(rundown, cards, repo, images);
   const unexplained = unlinked(rundown, repo).map((f) => f.path);
   if (unexplained.length > 0)
     warn({ line: 0, message: `no link explains ${unexplained.join(", ")}. The page shows ${unexplained.length === 1 ? "it" : "them"} at the end` });
@@ -75,10 +88,10 @@ export async function buildPage(
   const script = await viewerScript();
   const hash = createHash("sha256").update(script).digest("base64");
   // Only the page's own script may run, and the page can't send anything anywhere.
-  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'`;
+  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'`;
   const commit = repo.head.slice(0, 7);
-  const files = [...repo.files.values()];
-  const total = (key: "added" | "removed") => files.reduce((sum, f) => sum + f[key], 0);
+  const changed = [...repo.files.values()];
+  const total = (key: "added" | "removed") => changed.reduce((sum, f) => sum + f[key], 0);
   const counts = `<span class="added">+${total("added")}</span> <span class="removed">−${total("removed")}</span>`;
 
   return `<!doctype html>
@@ -95,7 +108,7 @@ export async function buildPage(
 <header class="bar"><span class="repo">${escapeHtml(repo.name)}</span><span class="crumb">${escapeHtml(rundown.title)}</span><span class="counts">${counts}</span><span class="progress" aria-live="polite"></span>${body.includes('<template class="split">') ? `<label class="layout"><input type="checkbox"> Side by side</label>` : ""}${body.includes('class="card') ? `<button type="button" class="comments" popovertarget="comments">Comments <span></span></button>` : ""}</header>
 <main data-repo="${escapeHtml(repo.name)}" data-commit="${commit}">
 <section class="overview"><h1>${escapeHtml(rundown.title)}</h1>
-<p class="about">${files.length} ${files.length === 1 ? "file" : "files"} <span class="counts">${counts}</span> · describes commit <code>${commit}</code></p>
+<p class="about">${changed.length} ${changed.length === 1 ? "file" : "files"} <span class="counts">${counts}</span> · describes commit <code>${commit}</code></p>
 ${overview}
 ${contents(numbered)}</section>
 ${body}
@@ -115,10 +128,18 @@ const COLUMN = 540;
 async function blockHtml(
   block: Block,
   rundown: Rundown,
+  images: string[],
   highlighter: Highlighter,
   report: Parameters<typeof drawDiagram>[1],
 ): Promise<{ html: string; width: number }> {
-  if (block.kind === "prose") return { html: `<div class="prose">${block.html}</div>`, width: 0 };
+  if (block.kind === "prose") {
+    const html = block.html.replace(/ src="image:(\d+)"/g, (_, index) => ` src="${images[Number(index)]}"`);
+    return { html: `<div class="prose">${html}</div>`, width: 0 };
+  }
+  if (block.kind === "images") {
+    const shots = block.shots.map(({ image, ...shot }) => ({ ...shot, src: images[image]! }));
+    return { html: `<figure class="images">${shotsHtml(shots, true)}</figure>`, width: 0 };
+  }
   if (block.kind === "code") {
     return {
       html: `<pre class="code" tabindex="0"><code>${await highlighter.html(block.source, block.lang)}</code></pre>`,
@@ -183,29 +204,54 @@ function unlinked(rundown: Rundown, repo: Repo): ChangedFile[] {
   return [...repo.files.values()].filter((f) => !linked.has(f.path) && !linked.has(f.oldPath));
 }
 
-/** The code no chapter shows: what only the overview links to, then the files nothing links to. */
-async function restOfCode(rundown: Rundown, cards: Map<string, Excerpt>, repo: Repo): Promise<string> {
+/** The code no chapter shows: what only the overview links to, then the changes nothing links to. */
+async function restOfCode(rundown: Rundown, cards: Map<string, Excerpt>, repo: Repo, images: Images): Promise<string> {
   const placed = new Set(rundown.chapters.filter((c) => c.title !== "").flatMap((c) => c.refs));
   const shown = [...cards].filter(([id]) => !placed.has(id)).map(([, card]) => card.html);
   const listed: string[] = [];
-  for (const file of unlinked(rundown, repo)) {
-    const side = repo.read(file.path, "after") === undefined ? "before" : "after";
-    const id = side === "before" ? `before:${file.path}` : file.path;
-    const small = file.hunks.length > 0 && file.added + file.removed <= LARGE;
-    const card = small ? await excerpt({ id, path: file.path, side, target: { kind: "file" }, line: 0 }, repo, { folded: true }) : "";
-    if (typeof card !== "string") {
-      shown.push(card.html);
+  const whole = new Set(unlinked(rundown, repo));
+  const list = (file: ChangedFile, side: "before" | "after", { added, removed }: { added: number; removed: number }) => {
+    const url = repo.url(file.path, side);
+    // Its other changes are in the cards above.
+    const name = (whole.has(file) ? "" : "The rest of ") + escapeHtml(file.path);
+    listed.push(
+      `<li>${url === undefined ? `<span>${name}</span>` : `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${name}</a>`}<span class="counts"><span class="added">+${added}</span> <span class="removed">−${removed}</span></span></li>`,
+    );
+  };
+  const seen = new Set([...cards.values()].flatMap((card) => card.lines));
+  for (const file of repo.files.values()) {
+    const side = repo.bytes(file.path, "after") === undefined ? "before" : "after";
+    if (!whole.has(file)) {
+      const left = file.hunks.length === 0 ? undefined : await leftovers(file.path, repo, seen, LARGE);
+      if (left === undefined) continue;
+      if ("html" in left) shown.push(left.html);
+      else list(file, side, left);
       continue;
     }
-    const url = repo.url(file.path, side);
-    const name = escapeHtml(file.path);
-    listed.push(
-      `<li>${url === undefined ? `<span>${name}</span>` : `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${name}</a>`}<span class="counts"><span class="added">+${file.added}</span> <span class="removed">−${file.removed}</span></span></li>`,
-    );
+    const id = side === "before" ? `before:${file.path}` : file.path;
+    const small = file.hunks.length > 0 ? file.added + file.removed <= LARGE : newPicture(file, repo, images);
+    const card = small ? await excerpt({ id, path: file.path, side, target: { kind: "file" }, line: 0 }, repo, images, { folded: true }) : "";
+    if (typeof card !== "string") shown.push(card.html);
+    else list(file, side, file);
   }
   if (shown.length + listed.length === 0) return "";
   const heading = placed.size === 0 ? "The code" : "The rest of the code";
-  return `<section class="rest"><h2>${heading}</h2>${shown.length === 0 ? "" : `<div class="code">${shown.join("\n")}</div>`}${listed.length === 0 ? "" : `<p>Also changed, but not shown here: too large, not text, or only renamed.</p><ul>${listed.join("")}</ul>`}</section>`;
+  return `<section class="rest" id="rest"><h2>${heading}</h2>${shown.length === 0 ? "" : `<div class="code">${shown.join("\n")}</div>`}${listed.length === 0 ? "" : `<p>Also changed, but not shown here: too large, not text, or only renamed.</p><ul>${listed.join("")}</ul>`}</section>`;
+}
+
+/** Whether a file that isn't text is a picture the PR changed, small enough to show unasked. */
+function newPicture(file: ChangedFile, repo: Repo, images: Images): boolean {
+  const [before, after] = [repo.bytes(file.path, "before"), repo.bytes(file.path, "after")];
+  if (before !== undefined && after?.equals(before)) return false;
+  return [before, after].every((bytes) => bytes === undefined || (isImage(bytes) && images.spare(bytes)));
+}
+
+function readFile(file: string): Buffer | undefined {
+  try {
+    return readFileSync(file);
+  } catch {
+    return undefined;
+  }
 }
 
 let viewer: Promise<string> | undefined;

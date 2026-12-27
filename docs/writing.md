@@ -11,7 +11,7 @@ node src/cli.ts preview rundown.md --repo ../my-app
 
 Start with a `#` title that says what the PR changes. Everything before the first `##` is the overview: what changes and why, usually with one diagram. It shows no code. The page adds a list of the chapters under it, and links in the overview jump down to the code.
 
-Each `##` heading then starts a chapter: its text goes on the left, and the code it links to goes beside it. So link the code that matters to a point in that point's own chapter. Changed files that no link reaches still show up at the end of the page, and `check` names them.
+Each `##` heading then starts a chapter: its text goes on the left, and the code it links to goes beside it. So link the code that matters to a point in that point's own chapter. Changes that no link reaches still show up at the end of the page, and `check` names the files nothing links to.
 
 The rest is Markdown, plus the following.
 
@@ -25,6 +25,29 @@ They work in text, in diagrams and in steps.
 | `[[src/a.ts#L10-L20]]` | Those lines. Prefer names, because line numbers move |
 | `[[src/a.ts]]` | What the PR changed in a file |
 | `[[before:src/a.ts#login]]` | The code as it was before the PR |
+
+Link an image file the PR changed, such as `[[assets/logo.png]]`, to show it before and after. An SVG shows its code as well.
+
+When a file is mostly rewritten, Git can place removed lines inside code they have nothing to do with. A card for a named function leaves those out and says so. They're at the end of the page.
+
+## Images
+
+Save a screenshot next to your Markdown file and link it the usual way. The text in the brackets says what it shows, and it's required.
+
+```md
+![The new share menu](share-menu.png)
+```
+
+To compare, put one image on each line of an `images` block. Start a line with `-` for before or `+` for after. A `-` line followed by a `+` line makes a pair.
+
+````md
+```images
+- ![The old share menu](menu-before.png)
++ ![The new share menu](menu-after.png)
+```
+````
+
+Readers click an image to see it at full size. The page can hold PNG, JPEG, GIF, WebP, AVIF and SVG files. Each one is written into the page, which makes it about a third bigger than the file. `check` warns about an image over 1 MB or more than 5 MB in total, and the build stops at 20 MB.
 
 ## Before and after
 

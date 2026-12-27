@@ -48,9 +48,10 @@ async function main(): Promise<number> {
     ...(values.base === undefined ? {} : { base: values.base }),
     ...(values.head === undefined ? {} : { head: values.head }),
   });
-  const html = await buildPage(source, repo, ({ line, message }) =>
-    console.error(`${line > 0 ? `line ${line}: ` : ""}${message}`),
-  );
+  const html = await buildPage(source, repo, {
+    dir: path.dirname(file),
+    warn: ({ line, message }) => console.error(`${line > 0 ? `line ${line}: ` : ""}${message}`),
+  });
   if (command === "check") {
     console.log(`${file} is valid at ${repo.head.slice(0, 7)}`);
     return 0;

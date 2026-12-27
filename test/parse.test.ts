@@ -52,7 +52,7 @@ test("reports every problem at once, on its own line", () => {
       "6: no service is named Db. Declared: API",
       "7: API has no state named n. Declare it under the service first",
       "8: expected From -> To: message or Service.state = value, but found: hmm",
-      "11: ```services diff isn't a block. Use mermaid, mermaid diff or services",
+      "11: ```services diff isn't a block. Use mermaid, mermaid diff, services or images",
     ],
   );
 });

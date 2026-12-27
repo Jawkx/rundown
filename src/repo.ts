@@ -24,6 +24,8 @@ export type Repo = {
   head: string;
   base: string;
   files: ReadonlyMap<string, ChangedFile>;
+  /** A file's content on one side, or undefined when it isn't there. */
+  bytes(path: string, side: "before" | "after"): Buffer | undefined;
   /** A file's text on one side, or undefined when it isn't there or isn't text. */
   read(path: string, side: "before" | "after"): string | undefined;
   /** Where GitHub shows a file, when the repo is on GitHub. */
@@ -86,17 +88,29 @@ export function openRepo(options: { dir: string; base?: string; head?: string })
     attempt("remote", "get-url", "origin") ?? "",
   )?.[1];
   const root = git("rev-parse", "--show-toplevel").trim();
+  const bytes: Repo["bytes"] = (path, side) => {
+    // A renamed file is still found by its new name on the old side.
+    const name = side === "before" ? (files.get(path)?.oldPath ?? path) : path;
+    try {
+      return execFileSync("git", ["cat-file", "blob", `${side === "before" ? base : head}:${name}`], {
+        cwd: options.dir,
+        maxBuffer: 256 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      return undefined;
+    }
+  };
 
   return {
     name: remote ?? root.split("/").at(-1) ?? root,
     head,
     base,
     files,
+    bytes,
     read(path, side) {
-      // A renamed file is still found by its new name on the old side.
-      const name = side === "before" ? (files.get(path)?.oldPath ?? path) : path;
-      const text = attemptRaw(git, `${side === "before" ? base : head}:${name}`);
-      return text === undefined || text.includes("\0") ? undefined : text;
+      const found = bytes(path, side);
+      return found === undefined || found.includes(0) ? undefined : found.toString("utf8");
     },
     url(path, side, lines) {
       if (remote === undefined) return undefined;
@@ -105,14 +119,6 @@ export function openRepo(options: { dir: string; base?: string; head?: string })
       return `https://github.com/${remote}/blob/${side === "before" ? base : head}/${name.split("/").map(encodeURIComponent).join("/")}${at}`;
     },
   };
-}
-
-function attemptRaw(git: (...args: string[]) => string, object: string) {
-  try {
-    return git("cat-file", "blob", object);
-  } catch {
-    return undefined;
-  }
 }
 
 function parseDiff(diff: string): Map<string, ChangedFile> {

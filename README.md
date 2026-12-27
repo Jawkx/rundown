@@ -13,7 +13,7 @@ A diff lists what changed file by file, in alphabetical order. It won't tell you
 
 **The whole change on one screen.** A short summary and a diagram come first, with the old behaviour in red and the new in green. Click an underlined box to jump to the code behind it.
 
-**The explanation beside the code.** Each chapter covers one part of the change, with its code next to it. Changed files that no chapter mentions are at the end, so you can see what the author left out.
+**The explanation beside the code.** Each chapter covers one part of the change, with its code next to it. Changes that no chapter shows are at the end, so you can see what the author left out.
 
 **A walk through what happens.** Step through a request and watch what each service does and what it stores. The matching code opens as you go.
 
@@ -21,6 +21,8 @@ A diff lists what changed file by file, in alphabetical order. It won't tell you
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/steps-dark.png">
   <img alt="Stepping through a request, with the matching code open beside it" src="docs/images/steps-light.png">
 </picture>
+
+**Pictures of what changed.** Authors can add screenshots, side by side as before and after. Image files in the pull request show up the same way.
 
 **Comments you can hand to an agent.** Drag over some lines and write what should change. When you're done, one button copies every comment, with its file, line numbers and code, ready to paste into your coding agent.
 

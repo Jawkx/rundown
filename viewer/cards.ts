@@ -1,5 +1,5 @@
 import { drawDiff } from "./diff.ts";
-import { recall, remember } from "./memory.ts";
+import { lasts, recall, remember } from "./memory.ts";
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -80,7 +80,7 @@ export class Cards {
   #count() {
     const all = new Set(this.#cards.map((c) => c.dataset.seen));
     const done = new Set(this.#cards.filter((c) => checkbox(c).checked).map((c) => c.dataset.seen));
-    this.#progress.textContent = all.size === 0 ? "" : `${done.size} of ${all.size} reviewed`;
+    this.#progress.textContent = all.size === 0 ? "" : `${done.size} of ${all.size} reviewed${this.#cards.every((c) => lasts(key(c))) ? "" : ", not saved"}`;
     for (const link of document.querySelectorAll<HTMLElement>("button.ref")) {
       const card = this.#cards.find((c) => c.dataset.card === link.dataset.ref);
       link.classList.toggle("done", card !== undefined && checkbox(card).checked);

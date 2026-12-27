@@ -1,0 +1,16 @@
+import { element } from "./element.ts";
+
+/** Opens an image at full size when a reader clicks it. */
+export function startImages() {
+  document.addEventListener("click", (event) => {
+    const shot = (event.target as Element).closest?.<HTMLElement>("button.shot");
+    if (shot == null) return;
+    const dialog = element("dialog", "zoom");
+    const image = shot.querySelector("img")!.cloneNode() as HTMLImageElement;
+    dialog.append(image);
+    dialog.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}

@@ -115,6 +115,27 @@ pre.code code { font: inherit; }
 pre.code i { font-style: normal; color: var(--shiki-light); }
 @media (prefers-color-scheme: dark) { pre.code i { color: var(--shiki-dark); } }
 
+.others { padding: 8px 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); }
+.folded .others, .folded .pictures { display: none; }
+
+/* Images. The checks show where one is see-through, in dark mode too. */
+.shot { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: zoom-in; }
+.shot img, .zoom img { display: block; max-width: 100%; background: repeating-conic-gradient(#ececef 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+.shots { display: flex; gap: 12px; align-items: flex-start; }
+.shots > div { flex: 0 1 auto; }
+.shots > div:not(:only-child) { flex: 1 1 0; }
+.shots p { margin-bottom: 6px; font-size: 13px; color: var(--soft); }
+.shots b { font-weight: 500; margin-inline-end: 4px; }
+.shots b.added { color: var(--added); }
+.shots b.removed { color: var(--removed); }
+.images { padding: 14px 16px 16px; }
+.shots + .shots { margin-top: 16px; }
+.pictures { padding: 12px; border-top: 1px solid var(--line); }
+.pictures img { max-height: 420px; }
+.zoom { max-width: 100vw; max-height: 100vh; margin: auto; padding: 16px; overflow: auto; background: none; border: 0; cursor: zoom-out; }
+.zoom::backdrop { background: rgb(0 0 0 / .8); }
+.zoom img { max-width: none; border-radius: 6px; }
+
 figure { margin-inline: 0; margin-bottom: 0; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
 .diagram { padding: 14px 16px 18px; }
 .diagram figcaption { display: flex; gap: 16px; font-size: 13px; margin-bottom: 14px; }

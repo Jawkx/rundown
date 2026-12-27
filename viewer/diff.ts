@@ -13,6 +13,8 @@ const ours = new CSSStyleSheet();
 ours.replaceSync(`
   [data-column-number] { cursor: pointer; }
   [data-column-number]:hover { color: var(--diffs-selection-number-fg); text-decoration: underline; text-underline-offset: 3px; }
+  pre[data-follows] > [data-code] { padding-top: 0; }
+  pre:has(+ pre[data-follows]) > [data-code] { padding-bottom: 0; }
 `);
 
 /** Fills a card's empty diff from the drawings the page came with. */

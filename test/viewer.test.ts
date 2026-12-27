@@ -47,7 +47,7 @@ async function open(
   t: TestContext,
   width: number,
   source = RUNDOWN,
-  before = "1\n",
+  before = "",
   after = "function one() {}\nfunction two() {}\nfunction three() {}\n",
 ) {
   if (browser === undefined) return t.skip("Chrome isn't installed");
@@ -183,7 +183,7 @@ test("an arrow in a diagram opens its code", async (t) => {
   const view = await open(t, 1400, "# T\n\n```mermaid\nflowchart TD\n  X --> Y\n  click X --> Y [[a.ts#two]]\n```\n");
   if (view === undefined) return;
   const { page } = view;
-  await page.locator(".card .toggle").click();
+  await page.locator(".card .toggle").first().click();
   const arrow = (await page.locator(".pele-edge").boundingBox())!;
   // Beside the line, not on it.
   await page.mouse.click(arrow.x + arrow.width / 2 + 5, arrow.y + arrow.height / 3);
@@ -344,10 +344,41 @@ test("comments on an insecure page that can't store anything, and says they won'
   assert.deepEqual(await page.locator(".comment .text").allInnerTexts(), ["On row 0", "On row 1"]);
   await page.click(".bar .comments");
   assert.match(await page.locator("#comments .local").innerText(), /can't save them/);
+  assert.equal(await page.locator(".progress").innerText(), "0 of 1 reviewed");
   await page.getByRole("button", { name: "Copy for an agent" }).click();
   await page.getByRole("button", { name: "Copied" }).waitFor();
   assert.match((await page.locator("html").getAttribute("data-copied"))!, /^copy: Address these[^]*On row 0[^]*On row 1/);
+  await page.keyboard.press("Escape");
+  await page.locator(".card input").check();
+  assert.equal(await page.locator(".progress").innerText(), "1 of 1 reviewed, not saved");
   assert.deepEqual(errors, []);
+});
+
+test("images open at full size, and a changed one takes comments", async (t) => {
+  const view = await open(t, 1400, ONE, OLD, NEW);
+  if (view === undefined) return;
+  const { page, pr, file } = view;
+  const svg = (size: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="50"><path fill="red" d="M0 0h9v9H0z"/></svg>`;
+  writeFileSync(`${pr.dir}/wide.svg`, svg(1300));
+  // Not text, so the card has no code.
+  const png = await page.screenshot({ clip: { x: 0, y: 0, width: 30, height: 20 } });
+  writeFileSync(`${pr.dir}/icon.png`, png);
+  pr.git("add", "icon.png");
+  pr.git("commit", "-qm", "y");
+  writeFileSync(file, await buildPage("# T\n\n## One\n\n![A wide image](wide.svg)\n\n[[icon.png]]\n", pr.open(), { dir: pr.dir }));
+  await page.reload();
+  const shown = page.locator(".story .shot img");
+  assert.ok((await shown.boundingBox())!.width < 700);
+  await shown.click();
+  assert.equal((await page.locator("dialog img").boundingBox())!.width, 1300);
+  await page.keyboard.press("Escape");
+  await page.locator("dialog").waitFor({ state: "detached" });
+  assert.equal(await page.locator('.card[data-card="icon.png"] img').evaluate((i: HTMLImageElement) => i.naturalWidth), 30);
+  await page.locator('.card[data-card="icon.png"] .talk').click();
+  await page.keyboard.type("Too small");
+  await page.click(".composer .main");
+  assert.equal(await page.locator('.card[data-card="icon.png"] .comment .text').innerText(), "Too small");
+  assert.deepEqual(view.errors, []);
 });
 
 test("selecting code offers to comment on those lines", async (t) => {

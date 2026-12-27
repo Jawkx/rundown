@@ -15,6 +15,7 @@ export type DiffHtml = { stacked: string; split?: string };
 export class FileDiff {
   readonly lines: DiffLine[];
   readonly #diff: FileDiffMetadata;
+  #places: Map<DiffLine, number> | undefined;
   readonly #drawn = new Map<string, Promise<DiffHunksRenderer>>();
 
   constructor(path: string, before: string, after: string, hunks: Hunk[]) {
@@ -24,13 +25,22 @@ export class FileDiff {
     this.lines = linesOf(this.#diff);
   }
 
-  /** Draws runs of lines, given as slices of `lines`. */
+  /** Draws parts of `lines`. A part keeps the order of `lines` and may skip some. */
   async draw(parts: DiffLine[][]): Promise<DiffHtml> {
     const has = (sign: string) => parts.some((part) => part.some((line) => line.sign === sign));
     const twoSided = (has("+") && has("-")) || (has(" ") && (has("+") || has("-")));
+    const whole = parts.every((part) => this.#fillsRows(part));
+    const stacked: string[] = [];
+    for (const part of parts)
+      for (const [index, run] of this.#runs(part).entries()) {
+        const html = await this.#draw("unified", [run]);
+        // Marks a run that carries straight on from the one before it.
+        stacked.push(index === 0 ? html : html.replace("<pre", "<pre data-follows"));
+      }
     return {
-      stacked: await this.#draw("unified", parts),
-      ...(twoSided && { split: await this.#draw("split", parts) }),
+      // The marked words compare a line with the one it replaced, so they need both.
+      stacked: whole ? stacked.join("") : stacked.join("").replaceAll(' data-diff-span=""', ""),
+      ...(twoSided && whole && { split: await this.#draw("split", parts) }),
     };
   }
 
@@ -45,6 +55,31 @@ export class FileDiff {
     return { stacked: html };
   }
 
+  /** Cuts a part where it skips lines. */
+  #runs(part: DiffLine[]): DiffLine[][] {
+    const runs: DiffLine[][] = [];
+    let last = -2;
+    for (const line of part) {
+      const at = this.#at(line);
+      if (at === last + 1) runs.at(-1)!.push(line);
+      else runs.push([line]);
+      last = at;
+    }
+    return runs;
+  }
+
+  /** Whether a side-by-side drawing of a part would show only its own lines, and all of them. */
+  #fillsRows(part: DiffLine[]): boolean {
+    const own = new Set(part);
+    const [first, last] = ends(part.map((line) => line.row));
+    return this.lines.every((line) => line.row < first || line.row > last || own.has(line));
+  }
+
+  #at(line: DiffLine): number {
+    this.#places ??= new Map(this.lines.map((each, index) => [each, index]));
+    return this.#places.get(line)!;
+  }
+
   async #draw(diffStyle: "unified" | "split", parts: DiffLine[][]): Promise<string> {
     let drawn = this.#drawn.get(diffStyle);
     if (drawn === undefined) {
@@ -56,13 +91,17 @@ export class FileDiff {
     const renderer = await drawn;
     const html: string[] = [];
     for (const part of parts) {
-      const at = diffStyle === "split" ? part.map((l) => l.row) : part.map((l) => this.lines.indexOf(l));
-      const [first, last] = [at[0]!, at.at(-1)!];
+      const at = diffStyle === "split" ? part.map((l) => l.row) : part.map((l) => this.#at(l));
+      const [first, last] = ends(at);
       const window = { startingLine: first, totalLines: last - first + 1, bufferBefore: 0, bufferAfter: 0 };
       html.push(renderer.renderFullHTML(renderer.renderDiff(this.#diff, window)!));
     }
     return html.join("");
   }
+}
+
+function ends(numbers: number[]): [number, number] {
+  return [numbers.reduce((a, b) => Math.min(a, b)), numbers.reduce((a, b) => Math.max(a, b))];
 }
 
 /** The styles every drawing needs, once. They only apply inside a shadow root. */

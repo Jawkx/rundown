@@ -1,4 +1,5 @@
 import { Cards } from "./cards.ts";
+import { startImages } from "./images.ts";
 import { recall, remember } from "./memory.ts";
 import { showServices } from "./services.ts";
 import { startComments } from "./threads.ts";
@@ -12,6 +13,7 @@ split();
 
 const cards = new Cards(document.querySelector(".progress")!);
 startComments(cards);
+startImages();
 
 layout?.addEventListener("change", () => {
   remember("rundown:split", layout.checked);

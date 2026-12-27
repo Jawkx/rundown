@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildPage } from "../src/page.ts";
 import { GitError } from "../src/repo.ts";
@@ -28,6 +29,95 @@ test("shows a linked function with the lines the PR added and removed", async (t
   assert.deepEqual(rows(section(html, "before:a.ts#a")), [
     " 1 function a() {", "-2   one();", " 3   two();", "-4   three();", " 5 }",
   ]);
+});
+
+test("a new function in a rewritten file doesn't show code that isn't its own", async (t) => {
+  const pr = pullRequest(
+    t,
+    { "a.ts": "function old() {\n  gone1();\n  gone2();\n}\n\nfunction kept() {\n  same();\n  was();\n}\n" },
+    { "a.ts": "function fresh() {\n  new1();\n  new2();\n  new3();\n}\n\nfunction kept() {\n  same();\n  is();\n}\n" },
+  );
+  const html = await buildPage("# T\n\n[[a.ts#fresh]] [[a.ts#kept]]\n", pr.open());
+  const fresh = section(html, "a.ts#fresh");
+  assert.deepEqual(rows(fresh), ["+1 function fresh() {", "+2   new1();", "+3   new2();", "+4   new3();", " 5 }"]);
+  assert.doesNotMatch(fresh, /data-diff-span/);
+  assert.match(fresh, /3 lines removed here came from other code/);
+  assert.equal(layout(fresh, "split"), "");
+  const kept = section(html, "a.ts#kept");
+  assert.deepEqual(rows(kept), [" 7 function kept() {", " 8   same();", "-8   was();", "+9   is();", " 10 }"]);
+  assert.doesNotMatch(kept, /other code/);
+  // What the cards leave out is at the end, so no change goes missing.
+  const rest = section(html, "a.ts");
+  assert.deepEqual(rows(rest).filter((row) => !row.startsWith(" ")), ["-1 function old() {", "-2   gone1();", "-3   gone2();"]);
+});
+
+test("a renamed function still shows what changed in it", async (t) => {
+  const pr = pullRequest(
+    t,
+    { "a.ts": "gone();\n\nfunction before() {\n  one();\n  two();\n  three();\n}\n" },
+    { "a.ts": "function after() {\n  one();\n  TWO();\n  three();\n}\n" },
+  );
+  const html = section(await buildPage("# T\n\n[[a.ts#after]]\n", pr.open()), "a.ts#after");
+  assert.deepEqual(rows(html), ["-3 function before() {", "+1 function after() {", " 2   one();", "-5   two();", "+3   TWO();", " 4   three();", " 5 }"]);
+});
+
+test("shows the changes a partly linked file has left", async (t) => {
+  const pr = pullRequest(
+    t,
+    { "a.ts": 'import "x";\n\nfunction a() {\n  1;\n}\n' },
+    { "a.ts": 'import "y";\n\nfunction a() {\n  2;\n}\n' },
+  );
+  const html = await buildPage("# T\n\n[[a.ts#a]]\n", pr.open());
+  assert.match(section(html, "a.ts"), /other changes/);
+  assert.deepEqual(rows(section(html, "a.ts")).slice(0, 2), ['-1 import "x";', '+1 import "y";']);
+  const whole = await buildPage("# T\n\n[[a.ts]]\n", pr.open());
+  assert.equal(whole.match(/data-card=/g)?.length, 1);
+});
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const svg = (color: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path fill="${color}" d="M0 0h9v9H0z"/></svg>\n`;
+
+test("puts image files from beside the rundown in the page", async (t) => {
+  const pr = pullRequest(t, { "a.ts": "1\n" }, { "a.ts": "2\n" });
+  writeFileSync(`${pr.dir}/new one.png`, PNG);
+  writeFileSync(`${pr.dir}/old.svg`, svg("red"));
+  const html = await buildPage(
+    '# T\n\nLook: ![A "dot"](<new one.png>)\n\n```images\n- ![Old icon](old.svg)\n+ ![New icon](new one.png)\n![Alone](old.svg)\n```\n\n[[a.ts]]\n',
+    pr.open(),
+    { dir: pr.dir },
+  );
+  assert.match(html, /<img src="data:image\/png;base64,iVBOR[^"]*" alt="A &quot;dot&quot;">/);
+  const rows = html.split('<figure class="images">')[1]!.split("</figure>")[0]!.split('<div class="shots">').slice(1);
+  assert.deepEqual(rows.map((row) => text(row)), ["Before Old iconAfter New icon", "Alone"]);
+  assert.match(html, /img-src data:;/);
+  assert.doesNotMatch(html, /src="image:/);
+});
+
+test("reports images the page can't show", async (t) => {
+  const pr = pullRequest(t, { "a.ts": "1\n" }, { "a.ts": "2\n" });
+  writeFileSync(`${pr.dir}/fake.png`, "not an image");
+  await assert.rejects(
+    buildPage("# T\n\n![x](nope.png)\n\n![x](fake.png)\n", pr.open(), { dir: pr.dir }),
+    /line 3: there is no file nope\.png[^]*line 5: fake\.png isn't an image/,
+  );
+  await assert.rejects(
+    buildPage("# T\n\n![](a.png)\n\n![x](https://example.com/a.png)\n\n## ![x](a.png)\n\n```images\nfoo\n```\n", pr.open()),
+    /line 3: say what a\.png shows[^]*line 5: the page can't load images from the web[^]*line 7: put the image below[^]*line 10: write one image per line/,
+  );
+});
+
+test("shows images the PR changed, before and after", async (t) => {
+  const pr = pullRequest(t, { "a.ts": "1\n", "icon.svg": svg("red") }, { "a.ts": "2\n", "icon.svg": svg("blue") });
+  writeFileSync(`${pr.dir}/new.png`, PNG);
+  pr.git("add", "-A");
+  pr.git("commit", "-qm", "x");
+  const html = await buildPage("# T\n\n[[icon.svg]]\n", pr.open());
+  const icon = section(html, "icon.svg");
+  assert.equal(icon.match(/<img /g)?.length, 2);
+  assert.match(text(icon), /Before.*After/s);
+  assert.equal(rows(icon).length, 2);
+  // Nothing links to this one, so it's at the end.
+  assert.match(section(html, "new.png"), /New<[^]*<b class="added">After<[^]*data:image\/png/);
 });
 
 test("puts the old and new code side by side, but only when there are two sides", async (t) => {
@@ -171,7 +261,7 @@ test("warns about changes a reviewer can't follow to the code", async (t) => {
   await buildPage(
     "# T\n\n```mermaid diff\nflowchart LR\n  A --> B\n+  A --> New\n+  A --> Linked\n+  A --> Wrong\n+  A --> B2[B]\n+  B --> A\n  click Linked [[a.ts#b]]\n  click Wrong [[a.ts#a]]\n  click A --> B2 [[a.ts#b]]\n```\n",
     pr.open(),
-    (w) => warnings.push(w.message.split(". Add")[0]!),
+    { warn: (w) => warnings.push(w.message.split(". Add")[0]!) },
   );
   assert.deepEqual(warnings, [
     "New is added but opens no code",
