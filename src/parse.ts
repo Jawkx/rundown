@@ -60,13 +60,13 @@ markdown.core.ruler.at("inline", (state) => {
   }
 });
 
-markdown.renderer.rules.image = (tokens, index) => shotButton(`image:${(tokens[index]!.meta as { image: number } | null)?.image}`, tokens[index]!.content);
+markdown.renderer.rules.image = (tokens, index) => shotButton(`src="image:${(tokens[index]!.meta as { image: number } | null)?.image}"`, tokens[index]!.content);
 
 export const escapeHtml = markdown.utils.escapeHtml;
 
-/** An image that opens at full size when clicked. */
-export function shotButton(src: string, alt: string): string {
-  return `<button type="button" class="shot" title="See it at full size"><img src="${src}" alt="${escapeHtml(alt)}"></button>`;
+/** An image that opens at full size when clicked. `attributes` says where the image is. */
+export function shotButton(attributes: string, alt: string): string {
+  return `<button type="button" class="shot" title="See it at full size"><img ${attributes} alt="${escapeHtml(alt)}"></button>`;
 }
 
 export function refButton(ref: Ref): string {

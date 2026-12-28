@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { buildPage } from "../src/page.ts";
 import { openRepo } from "../src/repo.ts";
 
 type Files = Record<string, string | null>;
@@ -28,6 +29,21 @@ export function pullRequest(t: TestContext, before: Files, after: Files) {
   git("checkout", "-qb", "feature");
   commit(after);
   return { dir, git, open: () => openRepo({ dir, base: "main" }) };
+}
+
+/** Only the page's HTML. */
+export async function buildHtml(...args: Parameters<typeof buildPage>): Promise<string> {
+  return (await buildPage(...args)).get("index.html")!.toString();
+}
+
+/** Builds a page into a folder, and returns the path of its index.html. */
+export async function writePage(dir: string, ...args: Parameters<typeof buildPage>): Promise<string> {
+  for (const [name, bytes] of await buildPage(...args)) {
+    const file = path.join(dir, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
+  }
+  return path.join(dir, "index.html");
 }
 
 const NAMED: Record<string, string> = { lt: "<", gt: ">", quot: '"', amp: "&" };

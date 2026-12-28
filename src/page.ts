@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +18,8 @@ import type { StageData } from "./stage-data.ts";
 const LARGE = 800;
 
 /**
- * Turns a rundown and the PR it describes into one HTML file that needs nothing else.
+ * Turns a rundown and the PR it describes into a page, as files by their path in the rundown's
+ * folder: `index.html`, what Rundown adds in `assets/`, and the author's `images/`.
  * Throws a RundownError listing every broken block, code link and image. `dir` is the folder that
  * image files are looked up from. `warn` hears about parts that work but would leave a reviewer
  * with a gap or a slow page.
@@ -28,17 +28,19 @@ export async function buildPage(
   source: string,
   repo: Repo,
   { dir = ".", warn = () => {} }: { dir?: string; warn?: (problem: Problem) => void } = {},
-): Promise<string> {
+): Promise<Map<string, Buffer>> {
   const rundown = parseRundown(source);
   const problems: Problem[] = [];
   const highlighter = new Highlighter();
   const images = new Images(warn);
   const files = rundown.images.map(({ path: name, line }) => {
     const bytes = readFile(path.resolve(dir, name));
-    const src = bytes && images.embed(bytes, name, line);
-    if (bytes === undefined) problems.push({ line, message: `there is no file ${name} next to the rundown` });
-    else if (src === undefined) problems.push({ line, message: `${name} isn't an image a browser can show. Use PNG, JPEG, GIF, WebP, AVIF or SVG` });
-    return src ?? "";
+    const result = bytes === undefined
+      ? { problem: `there is no file ${name} next to the rundown` }
+      : images.authored(bytes, name, line);
+    if ("attributes" in result) return result.attributes;
+    problems.push({ line, message: result.problem });
+    return "";
   });
 
   const cards = new Map<string, Excerpt>();
@@ -75,8 +77,6 @@ export async function buildPage(
       `<section class="chapter${shape}" style="--diagram:${widest === 0 ? 0 : widest + 34}px" id="chapter-${number}"><div class="story"><p class="place">${number} of ${numbered.length}</p><h2>${chapter.title}</h2>${blocks.join("\n")}</div>${code === "" ? "" : `<div class="code">${code}</div>`}</section>`,
     );
   }
-  const heavy = images.check();
-  if (heavy !== undefined) problems.push(heavy);
   if (problems.length > 0) throw new RundownError(problems);
 
   const rest = await restOfCode(rundown, cards, repo, images);
@@ -85,16 +85,14 @@ export async function buildPage(
     warn({ line: 0, message: `no link explains ${unexplained.join(", ")}. The page shows ${unexplained.length === 1 ? "it" : "them"} at the end` });
   const body = chapters.join("\n") + rest;
 
-  const script = await viewerScript();
-  const hash = createHash("sha256").update(script).digest("base64");
   // Only the page's own script may run, and the page can't send anything anywhere.
-  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'`;
+  const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'";
   const commit = repo.head.slice(0, 7);
   const changed = [...repo.files.values()];
   const total = (key: "added" | "removed") => changed.reduce((sum, f) => sum + f[key], 0);
   const counts = `<span class="added">+${total("added")}</span> <span class="removed">−${total("removed")}</span>`;
 
-  return `<!doctype html>
+  const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -102,7 +100,8 @@ export async function buildPage(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${escapeHtml(rundown.title)}</title>
-<style>${fontFace("Geist", "geist")}${fontFace("Geist Mono", "geist-mono")}${asset("../viewer/style.css")}${highlighter.css()}</style>
+<link rel="stylesheet" href="assets/rundown.css">
+<style>${highlighter.css()}</style>
 </head>
 <body>
 <header class="bar"><span class="repo">${escapeHtml(repo.name)}</span><span class="crumb">${escapeHtml(rundown.title)}</span><span class="counts">${counts}</span><span class="progress" aria-live="polite"></span>${body.includes('<template class="split">') ? `<label class="layout"><input type="checkbox"> Side by side</label>` : ""}${body.includes('class="card') ? `<button type="button" class="comments" popovertarget="comments">Comments <span></span></button>` : ""}</header>
@@ -115,10 +114,17 @@ ${body}
 </main>
 <div id="comments" popover></div>
 ${!body.includes('class="card') ? "" : `<template id="diff-css"><style>${await diffCss()}</style></template>`}
-<script>${script}</script>
+<script src="assets/rundown.js"></script>
 </body>
 </html>
 `;
+  return new Map([
+    ...images.files,
+    ...FONTS.map(({ name }) => [`assets/${name}.woff2`, fontFile(name)] as const),
+    ["assets/rundown.css", Buffer.from(pageCss())],
+    ["assets/rundown.js", Buffer.from(await viewerScript())],
+    ["index.html", Buffer.from(html)],
+  ]);
 }
 
 /** How much of a chapter's text column a diagram can use, in pixels, on a common laptop. */
@@ -133,11 +139,11 @@ async function blockHtml(
   report: Parameters<typeof drawDiagram>[1],
 ): Promise<{ html: string; width: number }> {
   if (block.kind === "prose") {
-    const html = block.html.replace(/ src="image:(\d+)"/g, (_, index) => ` src="${images[Number(index)]}"`);
+    const html = block.html.replace(/ src="image:(\d+)"/g, (_, index) => ` ${images[Number(index)]}`);
     return { html: `<div class="prose">${html}</div>`, width: 0 };
   }
   if (block.kind === "images") {
-    const shots = block.shots.map(({ image, ...shot }) => ({ ...shot, src: images[image]! }));
+    const shots = block.shots.map(({ image, ...shot }) => ({ ...shot, attributes: images[image]! }));
     return { html: `<figure class="images">${shotsHtml(shots, true)}</figure>`, width: 0 };
   }
   if (block.kind === "code") {
@@ -268,13 +274,13 @@ function viewerScript(): Promise<string> {
   return viewer;
 }
 
-function asset(path: string): string {
-  return readFileSync(new URL(path, import.meta.url), "utf8");
+const FONTS = [{ family: "Geist", name: "geist" }, { family: "Geist Mono", name: "geist-mono" }];
+
+function fontFile(name: string): Buffer {
+  return readFileSync(fileURLToPath(import.meta.resolve(`@fontsource-variable/${name}/files/${name}-latin-wght-normal.woff2`)));
 }
 
-function fontFace(family: string, name: string): string {
-  const file = new URL(
-    import.meta.resolve(`@fontsource-variable/${name}/files/${name}-latin-wght-normal.woff2`),
-  );
-  return `@font-face{font-family:"${family}";font-weight:100 900;src:url(data:font/woff2;base64,${readFileSync(file).toString("base64")}) format("woff2")}`;
+function pageCss(): string {
+  const fonts = FONTS.map(({ family, name }) => `@font-face{font-family:"${family}";font-weight:100 900;src:url(${name}.woff2) format("woff2")}\n`);
+  return fonts.join("") + readFileSync(new URL("../viewer/style.css", import.meta.url), "utf8");
 }

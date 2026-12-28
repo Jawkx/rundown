@@ -21,6 +21,10 @@ export type ChangedFile = {
 /** A PR as Git sees it: the code at both ends and what changed between them. */
 export type Repo = {
   name: string;
+  /** The folder Git has checked the code out in. */
+  root: string;
+  /** The branch the PR is on, or undefined when `head` is a bare commit. */
+  branch: string | undefined;
   head: string;
   base: string;
   files: ReadonlyMap<string, ChangedFile>;
@@ -68,6 +72,9 @@ export function openRepo(options: { dir: string; base?: string; head?: string })
   if (attempt("rev-parse", "--git-dir") === undefined)
     throw new GitError(`${options.dir} isn't in a Git repository`);
   const head = commit(options.head ?? "HEAD");
+  // `--head` can be a branch here, one on the server, or a commit.
+  const branch = attempt("rev-parse", "--symbolic-full-name", "--end-of-options", options.head ?? "HEAD")
+    ?.match(/^refs\/(?:heads|remotes\/[^/]+)\/(.+)$/m)?.[1];
   const baseRef =
     options.base ??
     ["origin/HEAD", "origin/main", "origin/master", "main", "master"].find(
@@ -104,6 +111,8 @@ export function openRepo(options: { dir: string; base?: string; head?: string })
 
   return {
     name: remote ?? root.split("/").at(-1) ?? root,
+    root,
+    branch,
     head,
     base,
     files,

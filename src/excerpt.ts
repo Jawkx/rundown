@@ -171,15 +171,15 @@ function picturesOf(ref: Ref, repo: Repo, images: Images): Pictures | undefined 
   const same = before !== undefined && after !== undefined && before.equals(after);
   const change = same ? "Not changed" : before === undefined ? "New" : after === undefined ? "Deleted" : "Changed";
   const show = (bytes: Buffer | undefined, sign: "-" | "+" | "") => {
-    const src = bytes === undefined ? undefined : images.embed(bytes, ref.path, ref.line);
-    return src === undefined ? [] : [{ src, sign, alt: `${ref.path}${sign === "-" ? " before this PR" : ""}` }];
+    const attributes = bytes === undefined ? undefined : images.fromRepo(bytes, ref.path, bytes === after ? "after" : "before", ref.line);
+    return attributes === undefined ? [] : [{ attributes, sign, alt: `${ref.path}${sign === "-" ? " before this PR" : ""}` }];
   };
   const shots = same || ref.side === "before" ? show(own, same ? "" : "-") : [...show(before, "-"), ...show(after, "+")];
   const seen = createHash("sha256").update(before ?? "").update("|").update(after ?? "").digest("hex");
   return { change, html: `<div class="pictures">${shotsHtml(shots, false)}</div>`, seen };
 }
 
-export type Shot = { src: string; alt: string; sign: "-" | "+" | "" };
+export type Shot = { attributes: string; alt: string; sign: "-" | "+" | "" };
 
 /** Images in reading order. One from before the PR shares a row with the one that replaced it. */
 export function shotsHtml(shots: Shot[], captions: boolean): string {
@@ -189,10 +189,10 @@ export function shotsHtml(shots: Shot[], captions: boolean): string {
     if (shot.sign === "+" && last?.length === 1 && last[0]!.sign === "-") last.push(shot);
     else rows.push([shot]);
   }
-  const one = ({ src, alt, sign }: Shot) => {
+  const one = ({ attributes, alt, sign }: Shot) => {
     const when = sign === "-" ? `<b class="removed">Before</b> ` : sign === "+" ? `<b class="added">After</b> ` : "";
     const label = when + (captions ? escapeHtml(alt) : "");
-    return `<div>${label === "" ? "" : `<p>${label}</p>`}${shotButton(src, alt)}</div>`;
+    return `<div>${label === "" ? "" : `<p>${label}</p>`}${shotButton(attributes, alt)}</div>`;
   };
   return rows.map((row) => `<div class="shots">${row.map(one).join("")}</div>`).join("");
 }

@@ -7,6 +7,9 @@ export function startImages() {
     if (shot == null) return;
     const dialog = element("dialog", "zoom");
     const image = shot.querySelector("img")!.cloneNode() as HTMLImageElement;
+    // The page can hold it at a smaller size than its own.
+    image.removeAttribute("width");
+    image.removeAttribute("height");
     dialog.append(image);
     dialog.addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", () => dialog.remove());

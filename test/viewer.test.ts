@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright-core";
-import { buildPage } from "../src/page.ts";
-import { pullRequest } from "./helpers.ts";
+import { pullRequest, writePage } from "./helpers.ts";
 
 let browser: Browser | undefined;
 before(async () => {
-  browser = await chromium.launch({ channel: "chrome" }).catch(() => undefined);
+  browser = await chromium.launch({
+    channel: "chrome",
+    // A name for this computer that Chrome doesn't trust the way it trusts localhost.
+    // Without the second one, a blank page can't frame a page from this computer.
+    args: ["--host-resolver-rules=MAP rundown.test 127.0.0.1", "--disable-features=LocalNetworkAccessChecks"],
+  }).catch(() => undefined);
 });
 after(() => browser?.close());
 
@@ -52,8 +58,8 @@ async function open(
 ) {
   if (browser === undefined) return t.skip("Chrome isn't installed");
   const pr = pullRequest(t, { "a.ts": before }, { "a.ts": after });
-  const file = `${pr.dir}/page.html`;
-  writeFileSync(file, await buildPage(source, pr.open()));
+  const folder = `${pr.dir}/page`;
+  const file = await writePage(folder, source, pr.open());
   const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
   page.setDefaultTimeout(5000);
   // Copying for real would overwrite what the person running the tests last copied.
@@ -69,6 +75,7 @@ async function open(
   await page.goto(`file://${file}`);
   return {
     pr,
+    folder,
     file,
     page,
     errors,
@@ -77,6 +84,28 @@ async function open(
       page.locator(".chapter").nth(chapter).locator(".card:not(.folded) .title b").allInnerTexts(),
     box: () => page.locator(".box").first().innerText(),
   };
+}
+
+/**
+ * Serves a folder with the headers and file types of T3 Code, read from its code. Returns the
+ * page's address.
+ */
+async function serve(t: TestContext, folder: string): Promise<string> {
+  const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".woff2": "font/woff2" };
+  const server = createServer((request, response) => {
+    // Chrome asks for this by itself.
+    if (request.url === "/favicon.ico") return void response.writeHead(204).end();
+    const name = decodeURIComponent(request.url!.slice("/token/".length));
+    const type = types[path.extname(name)];
+    if (type === undefined || name.split("/").some((part) => part.startsWith(".")) || !existsSync(`${folder}/${name}`)) return void response.writeHead(404).end();
+    response.writeHead(200, {
+      "Content-Type": type, "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*",
+      ...(type.startsWith("text/html") && { "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads" }),
+    }).end(readFileSync(`${folder}/${name}`));
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  t.after(() => (server.closeAllConnections(), server.close()));
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}/token/index.html`;
 }
 
 test("stepping moves the state and opens that step's code", async (t) => {
@@ -136,8 +165,7 @@ test("unchanged lines unfold and stay unfolded when the layout changes", async (
   if (browser === undefined) return t.skip("Chrome isn't installed");
   const body = (end: string) => `function a() {\n${Array.from({ length: 30 }, (_, i) => `  line${i}();`).join("\n")}\n  ${end}();\n}\n`;
   const pr = pullRequest(t, { "a.ts": body("old") }, { "a.ts": body("new") });
-  const file = `${pr.dir}/page.html`;
-  writeFileSync(file, await buildPage("# T\n\n[[a.ts#a]]\n", pr.open()));
+  const file = await writePage(`${pr.dir}/page`, "# T\n\n[[a.ts#a]]\n", pr.open());
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   t.after(() => page.close());
   const errors: string[] = [];
@@ -288,9 +316,9 @@ test("edits and deletes comments, and one more click stretches the lines", async
 test("comments and deletes them all inside a frame that blocks forms and dialogs", async (t) => {
   const view = await open(t, 1400, ONE, OLD, NEW);
   if (view === undefined) return;
-  const { page, file } = view;
-  await page.setContent(`<iframe sandbox="allow-scripts" style="width: 1300px; height: 800px"></iframe>`);
-  await page.locator("iframe").evaluate((frame, html) => frame.setAttribute("srcdoc", html), readFileSync(file, "utf8"));
+  const { page, folder } = view;
+  await page.goto("about:blank");
+  await page.setContent(`<iframe sandbox="allow-scripts" src="${await serve(t, folder)}" style="width: 1300px; height: 800px"></iframe>`);
   const frame = page.frameLocator("iframe");
   for (const row of [0, 1]) {
     await frame.locator("[data-column-number]").nth(row).click();
@@ -326,14 +354,7 @@ test("comments on an insecure page that can't store anything, and says they won'
       return true;
     };
   });
-  await page.route("http://rundown.test/", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      headers: { "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads" },
-      body: readFileSync(view.file, "utf8"),
-    }),
-  );
-  await page.goto("http://rundown.test/");
+  await page.goto((await serve(t, view.folder)).replace("127.0.0.1", "rundown.test"));
   assert.equal(await page.evaluate(() => isSecureContext), false);
 
   for (const row of [0, 1]) {
@@ -354,18 +375,55 @@ test("comments on an insecure page that can't store anything, and says they won'
   assert.deepEqual(errors, []);
 });
 
+for (const place of ["disk", "T3 Code"])
+  test(`a folder opened from ${place} loads its own files and nothing else`, async (t) => {
+    const view = await open(t, 1400, ONE, OLD, NEW);
+    if (view === undefined) return;
+    const { page, pr, folder } = view;
+    mkdirSync(`${pr.dir}/images`);
+    writeFileSync(`${pr.dir}/images/tall one.png`, await page.screenshot({ clip: { x: 0, y: 0, width: 600, height: 900 } }));
+    const source = `# T\n\nSee [[a.ts]].\n\n${"![Tall](<images/tall one.png>)\n\n".repeat(4)}## End\n\n[[a.ts]]\n`;
+    const file = await writePage(folder, source, pr.open(), { dir: pr.dir });
+    const address = place === "T3 Code" ? await serve(t, folder) : `file://${file}`;
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(decodeURIComponent(request.url())));
+    await page.goto(address);
+    // Before the pictures below have loaded, the link still lands on its code.
+    await page.click(".overview .ref");
+    const card = (await page.locator(".chapter .card").boundingBox())!;
+    assert.ok(card.y >= 0 && card.y < 900, `the card is at ${card.y}`);
+    await page.locator(".overview .shot").last().scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => [...document.images].every((image) => image.naturalWidth === 600));
+    assert.deepEqual(
+      await page.evaluate(async () => (await document.fonts.ready, [...document.fonts].map((f) => `${f.family.replaceAll('"', "")} ${f.status}`))),
+      ["Geist loaded", "Geist Mono loaded"],
+    );
+    assert.equal(await page.locator(".progress").innerText(), "0 of 1 reviewed");
+    assert.deepEqual([...new Set(asked)].map((url) => url.replace(address.replace("index.html", ""), "")).toSorted(), [
+      "assets/geist-mono.woff2", "assets/geist.woff2", "assets/rundown.css", "assets/rundown.js", "images/tall one.png", "index.html",
+    ]);
+    await page.locator("[data-column-number]").first().click();
+    await page.keyboard.type("Hi");
+    await page.click(".composer .main");
+    assert.equal(await page.locator(".comment .text").innerText(), "Hi");
+    await page.locator(".shot").first().click();
+    assert.equal((await page.locator("dialog img").boundingBox())!.width, 600);
+    assert.deepEqual(view.errors, []);
+  });
+
 test("images open at full size, and a changed one takes comments", async (t) => {
   const view = await open(t, 1400, ONE, OLD, NEW);
   if (view === undefined) return;
-  const { page, pr, file } = view;
+  const { page, pr, folder } = view;
   const svg = (size: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="50"><path fill="red" d="M0 0h9v9H0z"/></svg>`;
-  writeFileSync(`${pr.dir}/wide.svg`, svg(1300));
+  mkdirSync(`${pr.dir}/images`);
+  writeFileSync(`${pr.dir}/images/wide.svg`, svg(1300));
   // Not text, so the card has no code.
   const png = await page.screenshot({ clip: { x: 0, y: 0, width: 30, height: 20 } });
   writeFileSync(`${pr.dir}/icon.png`, png);
   pr.git("add", "icon.png");
   pr.git("commit", "-qm", "y");
-  writeFileSync(file, await buildPage("# T\n\n## One\n\n![A wide image](wide.svg)\n\n[[icon.png]]\n", pr.open(), { dir: pr.dir }));
+  await writePage(folder, "# T\n\n## One\n\n![A wide image](images/wide.svg)\n\n[[icon.png]]\n", pr.open(), { dir: pr.dir });
   await page.reload();
   const shown = page.locator(".story .shot img");
   assert.ok((await shown.boundingBox())!.width < 700);
@@ -422,7 +480,7 @@ test("a comment sits under its line in both layouts, with the two sides still li
 test("a comment outlives the code it was about", async (t) => {
   const view = await open(t, 1400, ONE, OLD, NEW);
   if (view === undefined) return;
-  const { page, pr, file } = view;
+  const { page, pr, folder } = view;
   for (const row of [1, 3]) {
     await page.locator("[data-column-number]").nth(row).click();
     await page.keyboard.type(`On row ${row}`);
@@ -430,7 +488,7 @@ test("a comment outlives the code it was about", async (t) => {
   }
   writeFileSync(`${pr.dir}/a.ts`, NEW.replace("new1", "renamed"));
   pr.git("commit", "-qam", "y");
-  writeFileSync(file, await buildPage(ONE, pr.open()));
+  await writePage(folder, ONE, pr.open());
   await page.reload();
   assert.deepEqual(await page.locator(".comment .text").allInnerTexts(), ["On row 1"]);
   await page.click(".bar .comments");

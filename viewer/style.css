@@ -120,7 +120,7 @@ pre.code i { font-style: normal; color: var(--shiki-light); }
 
 /* Images. The checks show where one is see-through, in dark mode too. */
 .shot { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: zoom-in; }
-.shot img, .zoom img { display: block; max-width: 100%; background: repeating-conic-gradient(#ececef 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+.shot img, .zoom img { display: block; max-width: 100%; height: auto; background: repeating-conic-gradient(#ececef 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
 .shots { display: flex; gap: 12px; align-items: flex-start; }
 .shots > div { flex: 0 1 auto; }
 .shots > div:not(:only-child) { flex: 1 1 0; }

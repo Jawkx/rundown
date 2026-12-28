@@ -37,7 +37,7 @@ You can tick off code as you review it, switch to a side-by-side view, and read 
 
 1. You or your coding agent write a short Markdown file that explains the pull request. It points to code by name, such as `src/login.ts#login`.
 2. Rundown takes the real code from Git and builds the page. If the file points to code that doesn't exist, the build stops and tells you which line to fix.
-3. You share the page. It's a single HTML file that works offline, so you can send it to someone or put it on any web host.
+3. You share the page. It's a folder of ordinary files that works offline, and any web host can serve it.
 
 The page is built on your own computer, and Rundown doesn't upload your code. Comments stay in the browser of the person who wrote them.
 
@@ -54,10 +54,10 @@ npm install
 Check out your pull request's branch in your own project. Then write a `rundown.md` in the `rundown` folder with help from [the writing guide](docs/writing.md), or give the guide to your agent. Build the page with:
 
 ```sh
-node src/cli.ts preview rundown.md --repo ../my-app
+node src/cli.ts preview rundown.md --repo ../my-app --pr 42
 ```
 
-The page opens in your browser. The [example](examples/share-refusals.md) shows the file behind the screenshots above.
+The page opens in your browser. Its folder is `.rundown/pr-42` in your project, and Git ignores it. The [example](examples/share-refusals.md) shows the file behind the screenshots above.
 
 ## What's next
 
